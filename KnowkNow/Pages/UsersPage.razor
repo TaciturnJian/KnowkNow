@@ -1,0 +1,117 @@
+﻿@page "/users"
+@inject UserService UserService
+@inject AuthService AuthService
+@inject IJSRuntime JSRuntime
+@inject NavigationManager Navigation
+
+<h3>用户查找</h3>
+
+<EditForm Model="@searchModel" OnValidSubmit="@SearchUsers">
+    <div class="row mb-3">
+        <div class="col-md-3">
+            <label class="form-label">邮箱</label>
+            <InputText @bind-Value="searchModel.EmailFilter" class="form-control" />
+        </div>
+        <div class="col-md-3">
+            <label class="form-label">姓名</label>
+            <InputText @bind-Value="searchModel.NameFilter" class="form-control" />
+        </div>
+    </div>
+    <div class="row mb-3">
+        <div class="col-md-2 d-flex align-items-end">
+            <button type="submit" class="btn btn-primary">搜索</button>
+            <button type="button" class="btn btn-secondary ms-2" @onclick="ClearSearch">清除</button>
+        </div>
+
+    </div>
+</EditForm>
+
+@if (users == null)
+{
+    <p>加载中...</p>
+}
+else if (!users.Any())
+{
+    <p>没有找到匹配的用户</p>
+}
+else
+{
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>邮箱</th>
+                <th>姓名</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var user in users)
+            {
+                <tr>
+                    <td>@user.UniqueID</td>
+                    <td>@user.Email</td>
+                    <td>@user.Name</td>
+                    <td>
+                        @if (isCurrentAdmin)
+                        {
+                            <button class="btn btn-sm btn-danger ms-2" @onclick="() => DeleteUser(user.UniqueID)">删除</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private List<UserBasicInfo> users;
+    private UserSearchModel searchModel = new UserSearchModel();
+    public bool isCurrentAdmin => AuthService.CurrentUser is not null && AuthService.CurrentUser.Name == "admin";
+
+    private async Task DeleteUser(int userId)
+    {
+        try
+        {
+            await UserService.DeleteUser(userId);
+            await JSRuntime.InvokeVoidAsync("alert", "用户删除成功");
+            await LoadUsers();
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", "用户删除失败");
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadUsers();
+    }
+
+    private async Task LoadUsers()
+    {
+        users = await UserService.SearchUser(searchModel);
+
+        var new_list = new List<UserBasicInfo>();
+        foreach (var u in users)
+        {
+            if (u.Name.StartsWith("__DEL"))
+                continue;
+
+            new_list.Add(u);
+        }
+
+        users = new_list;
+
+    }
+
+    private async Task SearchUsers()
+    {
+        await LoadUsers();
+    }
+
+    private void ClearSearch()
+    {
+        searchModel = new UserSearchModel();
+    }
+}

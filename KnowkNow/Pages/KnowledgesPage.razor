@@ -1,0 +1,298 @@
+﻿@page "/knowledges"
+@inject KnowledgeService KnowledgeService
+@inject AuthService AuthService
+@inject NavigationManager Navigation
+@inject UserService UserService
+@inject IJSRuntime JSRuntime
+
+<h3>知识库管理</h3>
+
+<EditForm Model="@searchModel" OnValidSubmit="@SearchKnowledges">
+    <div class="row mb-3">
+        <div class="col-md-3">
+            <label class="form-label">类型</label>
+            <InputText @bind-Value="searchModel.TypeFilter" class="form-control" />
+        </div>
+        <div class="col-md-3">
+            <label class="form-label">标题</label>
+            <InputText @bind-Value="searchModel.TitleFilter" class="form-control" />
+        </div>
+        <div class="col-md-2">
+            <label class="form-label">上传者ID</label>
+            <InputNumber @bind-Value="searchModel.UploaderFilter" class="form-control" />
+        </div>
+    </div>
+    <div class="row mb-3">
+        <div class="col-md-3">
+            <label class="form-label">开始日期</label>
+            <InputDate @bind-Value="searchModel.TimeBegin" class="form-control" />
+        </div>
+        <div class="col-md-3">
+            <label class="form-label">结束日期</label>
+            <InputDate @bind-Value="searchModel.TimeEnd" class="form-control" />
+        </div>
+        <div class="col-md-2 d-flex align-items-end">
+            <button type="submit" class="btn btn-primary">搜索</button>
+            <button type="button" class="btn btn-secondary ms-2" @onclick="ClearSearch">清除</button>
+            <button type="generate" class="btn btn-secondary ms-2" @onclick="Generate">生成</button>
+        </div>
+    </div>
+</EditForm>
+
+<button class="btn btn-success mb-3" @onclick="NavigateToCreate">添加新知识</button>
+
+<div>
+    <button @onclick="PreviousPage" disabled="@(!CanGoToPreviousPage)">Previous</button>
+    <span>Page @currentPage</span>
+    <button @onclick="NextPage" disabled="@(!CanGoToNextPage)">Next</button>
+</div>
+
+@if (knowledges == null)
+{
+    <p>加载中...</p>
+}
+else if (!knowledges.Any())
+{
+    <p>没有找到匹配的知识条目</p>
+}
+else
+{
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>类型</th>
+                <th>标题</th>
+                <th>上传时间</th>
+                <th>下载量</th>
+                <th>上传者ID</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var item in knowledges)
+            {
+                <tr>
+                    <td>@item.UniqueID</td>
+                    <td>@item.Type</td>
+                    <td>@item.Title</td>
+                    <td>@item.UploadTime.ToString("yyyy-MM-dd HH:mm")</td>
+                    <td>@item.DownloadCount</td>
+                    <td>@item.UploaderID</td>
+                    <td>
+                        <button class="btn btn-sm btn-info" @onclick="() => DownloadFile(item.UniqueID)">下载</button>
+                        @if (isCurrentAdmin)
+                        {
+                            <button class="btn btn-sm btn-danger ms-2" @onclick="() => DeleteKnowledge(item.UniqueID)">删除</button>
+                        }
+                        @if (viewingKnowledge == item.UniqueID)
+                        {
+                            <button class="btn btn-sm btn-secondary ms-2" @onclick="() => DisableView(item)">取消阅览</button>
+                        }
+                        else
+                        {
+                            @if (viewingKnowledge == -1)
+                            {
+                                <button class="btn btn-sm btn-secondary ms-2" @onclick="() => EnableView(item)">阅览</button>
+                            }
+                        }
+                    </td>
+                </tr>
+            }
+
+        </tbody>
+    </table>
+    @if (viewingKnowledge != -1 && viewingType != string.Empty)
+    {
+        @switch (viewingType)
+        {
+        case "pdf":
+            <PdfReader Stream="@viewStream" />
+            break;
+
+        case "md":
+            @MarkdownHTML
+            break;
+
+        case "txt":
+            @viewContent
+            break;
+        }
+    }
+}
+
+@code {
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && !AuthService.IsAuthenticated)
+        {
+            Navigation.NavigateTo("/login");
+        }
+    }
+
+    private async Task DeleteKnowledge(int uniqueId)
+    {
+        if (await JSRuntime.InvokeAsync<bool>("confirm", $"确定要删除ID为 {uniqueId} 的知识条目吗？"))
+        {
+            await KnowledgeService.DeleteKnowledge(uniqueId);
+            await LoadKnowledges();
+        }
+    }
+
+    private List<KnowledgeDisplayModel> knowledges;
+
+    private List<KnowledgeBasicInfo>? knowledgeList;
+
+    private int currentPage = 1;
+    private const int pageSize = 50;
+    private bool CanGoToPreviousPage => currentPage > 1;
+    private bool CanGoToNextPage => knowledgeList != null && knowledgeList.Count >= (currentPage * pageSize);
+
+    private MarkupString MarkdownHTML;
+    private string viewingType = string.Empty;
+    private int viewingKnowledge = -1;
+    private string viewContent = string.Empty;
+    private MemoryStream viewStream;
+    private KnowledgeSearchModel searchModel = new KnowledgeSearchModel();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadKnowledges();
+    }
+
+    public bool isCurrentAdmin => AuthService.CurrentUser is not null && AuthService.CurrentUser.Name == "admin";
+
+    private async Task LoadKnowledges()
+    {
+        knowledgeList = await KnowledgeService.SearchKnowledge(searchModel);
+
+        var new_list = new List<KnowledgeBasicInfo>();
+        foreach (var k in knowledgeList)
+        {
+            if (k.Title.StartsWith("__DEL"))
+                continue;
+
+            new_list.Add(k);
+        }
+        knowledgeList = new_list;
+
+
+        if (!knowledgeList.Any())
+        {
+            knowledges = new List<KnowledgeDisplayModel>();
+            return;
+        }
+
+        currentPage = 1;
+        await RefreshKnowledges(); // Model - View - ViewModel
+    }
+
+    private async Task RefreshKnowledges()
+    {
+        knowledges = new List<KnowledgeDisplayModel>();
+        foreach (var k in knowledgeList.Skip((currentPage - 1) * pageSize).Take(pageSize))
+        {
+            var display = await KnowledgeService.GetDisplay(k.UniqueID);
+            if (display is not null)
+                knowledges.Add(display);
+        }
+    }
+
+    private async Task SearchKnowledges()
+    {
+        await LoadKnowledges();
+    }
+
+    private void ClearSearch()
+    {
+        searchModel = new KnowledgeSearchModel();
+    }
+
+    private void NavigateToCreate()
+    {
+        Navigation.NavigateTo("/knowledges/create");
+    }
+
+    private async Task EnableView(KnowledgeDisplayModel item)
+    {
+        var content = await KnowledgeService.DownloadFile(item.UniqueID);
+        if (content is null)
+            return;
+
+        viewingKnowledge = item.UniqueID;
+        viewingType = item.Type;
+        switch (viewingType)
+        {
+        case "pdf":
+            viewStream = new MemoryStream(content);
+            break;
+
+        case "txt":
+            viewContent = System.Text.Encoding.UTF8.GetString(content);
+            break;
+
+        case "md":
+            MarkdownHTML = new MarkupString(Markdig.Markdown.ToHtml(System.Text.Encoding.UTF8.GetString(content)));
+            break;
+        }
+    }
+
+    private void DisableView(KnowledgeDisplayModel item)
+    {
+        viewingKnowledge = -1;
+
+        switch (viewingType)
+        {
+        case "pdf":
+            viewStream.Dispose();
+            break;
+        default:
+            // garbage collector will do everything
+            break;
+        }
+        viewingType = string.Empty;
+    }
+
+    private async Task DownloadFile(int uniqueId)
+    {
+        var fileContent = await KnowledgeService.DownloadFile(uniqueId);
+        var fileName = $"knowledge_{uniqueId}.dat";
+
+        // 使用JavaScript触发文件下载
+        await JSRuntime.InvokeVoidAsync("downloadFile", fileName, fileContent);
+    }
+
+    private async Task Generate()
+    {
+        // generate fake txt data
+        for (int i = 0; i < 1000; i++)
+        {
+            var upload = new KnowledgeUploadModel
+                {
+                    Type = "txt",
+                    Title = $"title{i}",
+                    Content = System.Text.UTF8Encoding.UTF8.GetBytes($"Content{i}")
+                };
+            await KnowledgeService.CreateKnowledge(upload);
+        }
+    }
+
+    private async Task PreviousPage()
+    {
+        if (!CanGoToPreviousPage)
+            return;
+
+        currentPage--;
+        await RefreshKnowledges();
+
+    }
+
+    private async Task NextPage()
+    {
+        if (!CanGoToNextPage)
+            return;
+
+        currentPage++;
+        await RefreshKnowledges();
+    }
+}

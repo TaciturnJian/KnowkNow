@@ -1,0 +1,117 @@
+﻿@page "/knowledges/create"
+@inject KnowledgeService KnowledgeService
+@inject AuthService AuthService
+@inject NavigationManager Navigation
+@inject IJSRuntime JSRuntime
+
+<h3>添加新知识</h3>
+
+<EditForm Model="@knowledge_create" OnValidSubmit="@HandleValidSubmit">
+    <DataAnnotationsValidator />
+    <ValidationSummary />
+
+    <div class="mb-3">
+        <label class="form-label">类型</label>
+        <InputText @bind-Value="knowledge_create.Type" class="form-control" />
+        <ValidationMessage For="@(() => knowledge_create.Type)" />
+    </div>
+
+    <div class="mb-3">
+        <label class="form-label">标题</label>
+        <InputText @bind-Value="knowledge_create.Title" class="form-control" />
+        <ValidationMessage For="@(() => knowledge_create.Title)" />
+    </div>
+
+    <div class="mb-3">
+        <label class="form-label">文件</label>
+        <InputFile OnChange="@OnInputFileChange" class="form-control" />
+        <ValidationMessage For="@(() => knowledge_create.File)" />
+    </div>
+
+    <button type="submit" class="btn btn-primary">提交</button>
+    <button type="button" class="btn btn-secondary ms-2" @onclick="Cancel">取消</button>
+</EditForm>
+
+@code {
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && !AuthService.IsAuthenticated)
+        {
+            Navigation.NavigateTo("/login");
+        }
+    }
+
+    private KnowledgeCreateModel knowledge_create = new KnowledgeCreateModel();
+
+    private void OnInputFileChange(InputFileChangeEventArgs e)
+    {
+        knowledge_create.File = e.File;
+    }
+
+    private async Task HandleValidSubmit()
+    {
+
+        try
+        {
+            if (!AuthService.IsAuthenticated || AuthService.CurrentUser is null)
+            {
+                Navigation.NavigateTo("/login");
+                return;
+            }
+
+            knowledge_create.UploadTime = DateTime.Now;
+            knowledge_create.UploaderID = AuthService.CurrentUser.UniqueID;
+
+            if (knowledge_create.File == null)
+            {
+                return;
+            }
+
+            using var stream = knowledge_create.File.OpenReadStream();
+            using var memoryStream = new MemoryStream();
+            await stream.CopyToAsync(memoryStream);
+            var knowledge = knowledge_create.CreateKnowledge();
+            knowledge.Content = memoryStream.ToArray();
+            await KnowledgeService.CreateKnowledge(knowledge);
+            Navigation.NavigateTo("/knowledges");
+        }
+        catch (Exception ex)
+        {
+            await JSRuntime.InvokeVoidAsync("alert", "文件上传失败，请检查文件大小");
+        }
+    }
+
+    private void Cancel()
+    {
+        Navigation.NavigateTo("/knowledges");
+    }
+
+    public class KnowledgeCreateModel
+    {
+        [Key]
+        public int UniqueID { get; set; }
+
+        [Required(ErrorMessage = "Type cannot be empty")]
+        public string Type { get; set; }
+
+        [Required(ErrorMessage = "Title cannot be empty")]
+        public string Title { get; set; }
+
+        [Required(ErrorMessage = "Upload time cannot be empty")]
+        public DateTime UploadTime { get; set; }
+
+        [Required(ErrorMessage = "Uploader ID cannot be empty")]
+        public int UploaderID { get; set; }
+
+        public IBrowserFile File { get; set; }
+
+        public KnowledgeUploadModel CreateKnowledge()
+        {
+            var k = new KnowledgeUploadModel();
+            k.Type = this.Type;
+            k.Title = this.Title;
+            return k;
+        }
+    };
+
+}

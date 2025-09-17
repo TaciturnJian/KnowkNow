@@ -1,0 +1,72 @@
+﻿@page "/login"
+@inject AuthService AuthService
+@inject NavigationManager Navigation
+
+<h3>Login</h3>
+
+<EditForm Model="@loginModel" OnValidSubmit="@HandleLogin">
+    <DataAnnotationsValidator />
+    <ValidationSummary />
+
+    <div class="form-group">
+        <label for="email">Email:</label>
+        <InputText id="email" @bind-Value="loginModel.Email" class="form-control" />
+    </div>
+
+    <div class="form-group">
+        <label for="password">Password:</label>
+        <InputText id="password" type="password" @bind-Value="loginModel.Password" class="form-control" />
+    </div>
+
+    <button @onclick="async () => await HandleLogin()" type="submit" class="btn btn-primary">Login</button>
+    <button @onclick="GoToRegister" type="button" class="btn btn-link">Register</button>
+
+</EditForm>
+
+@if (login_failed)
+{
+    <h5>登陆失败，请检查账户名和密码是否正确</h5>
+}
+
+@code {
+    private LoginModel loginModel = new LoginModel();
+
+    private bool login_failed = false;
+
+    private class LoginModel
+    {
+        public string Email { get; set; } = string.Empty;
+        public string Password { get; set; } = string.Empty;
+    }
+
+    private async Task HandleLogin()
+    {
+        login_failed = false;
+        try
+        {
+            var isAuthenticated = await AuthService.LoginAsync(loginModel.Email, loginModel.Password);
+
+            if (isAuthenticated)
+            {
+                login_failed = false;
+                Navigation.NavigateTo("/");
+            }
+            else
+            {
+                // 显示错误消息
+                login_failed = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Console.WriteLine($"登录错误: {ex.Message}");
+            // 显示用户友好的错误消息
+            login_failed = true;
+        }
+    }
+
+    private void GoToRegister()
+    {
+        Navigation.NavigateTo("/register");
+    }
+}
